@@ -1,3 +1,9 @@
+## [1.23.0](https://github.com/Lautstark/sicherung/compare/v1.22.1...v1.23.0) (2026-12-02)
+
+### Features
+
+* **ablage:** writeAll can refuse a file the folder moved on from ([089481d](https://github.com/Lautstark/sicherung/commit/089481d94c7c4373ed01f048eeae1c07eb9bb025))
+
 ## [1.22.1](https://github.com/Lautstark/sicherung/compare/v1.22.0...v1.22.1) (2026-12-02)
 
 ### Bug Fixes
