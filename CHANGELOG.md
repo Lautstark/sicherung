@@ -1,3 +1,9 @@
+## [1.22.0](https://github.com/Lautstark/sicherung/compare/v1.21.0...v1.22.0) (2026-12-02)
+
+### Features
+
+* **folder-access:** FolderAccess, one notice on the main screen that asks again for every folder ([404df46](https://github.com/Lautstark/sicherung/commit/404df4636567656a339cc19ff8c21e716db41bc1))
+
 ## [1.21.0](https://github.com/Lautstark/sicherung/compare/v1.20.0...v1.21.0) (2026-11-26)
 
 ### Features
