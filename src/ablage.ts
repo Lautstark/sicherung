@@ -564,7 +564,7 @@ export class Ablage {
   async write(kind: string, record: Stored): Promise<AblageStatus> {
     if (!record?.id) throw new Error('a record needs an id');
     filed(record.id);
-    if (this.#status.kind === 'stale') return this.#status;
+    if (this.#barred) return this.#status;
     const dir = await this.#dir(kind, true);
     if (!dir) return this.#unopened();
     try {
@@ -580,7 +580,7 @@ export class Ablage {
   }
 
   async remove(kind: string, id: string): Promise<AblageStatus> {
-    if (this.#status.kind === 'stale') return this.#status;
+    if (this.#barred) return this.#status;
     const dir = await this.#dir(kind);
     /* A kind that was never written to holds nothing to remove, which is the
        state that was asked for; anything else `#dir` has already called stale.
@@ -625,7 +625,35 @@ export class Ablage {
     /* Whatever could not be reached may have been reached through a handle
        this is still holding. The next attempt opens the folder again. */
     this.#opened.clear();
-    return this.#announce({ kind: 'stale', folder: this.#folder?.name ?? '', reason });
+    /* A folder waiting for permission cannot be read, and every read says so
+       with an error. Calling that `stale` swapped the true sentence for a
+       wrong one: after a reload Chrome had withdrawn the permission,
+       `restore()` said `needs-permission`, the product's first pull read the
+       mark, and the panel then said the folder could not be reached — while
+       one press on „Zugriff erlauben“ was all it needed. */
+    if (this.#status.kind === 'needs-permission') return this.#status;
+    const status = this.#announce({ kind: 'stale', folder: this.#folder?.name ?? '', reason });
+    void this.#recheck();
+    return status;
+  }
+
+  /* A permission withdrawn during a visit arrives the same way, as a read
+     that failed. So a failure asks the browser whether it still has
+     permission, and where it has not, the status says that instead. */
+  async #recheck(): Promise<void> {
+    const folder = this.#folder as unknown as { queryPermission?: unknown } | null;
+    if (!folder || typeof folder.queryPermission !== 'function') return;
+    if (await this.#allowed('granted')) return;
+    if (this.#status.kind === 'stale' && this.#folder) {
+      this.#announce({ kind: 'needs-permission', folder: this.#folder.name });
+    }
+  }
+
+  /* No write goes out to a folder that is out of reach or waiting for
+     permission: either way the browser refuses it, and a write that is
+     refused halfway through a batch is worse than one never begun. */
+  get #barred(): boolean {
+    return this.#status.kind === 'stale' || this.#status.kind === 'needs-permission';
   }
 
   /* ------------------------------------------------------------ noticing --- */
@@ -797,7 +825,7 @@ export class Ablage {
   async adopt(everything: Record<string, Stored[]>): Promise<Adoption> {
     if (await this.adopted()) return { adopted: false, reason: 'already', written: 0 };
     // adopted() said no because it could not tell: nothing is pushed.
-    if (this.#status.kind === 'stale') return { adopted: false, reason: 'unreachable', written: 0 };
+    if (this.#barred) return { adopted: false, reason: 'unreachable', written: 0 };
     let written = 0;
     for (const [kind, records] of Object.entries(everything)) {
       const done = await this.writeAll(kind, records);
@@ -833,7 +861,7 @@ export class Ablage {
     let written = 0;
     for (let index = 0; index < records.length; index++) {
       const status = await this.write(kind, records[index]);
-      if (status.kind === 'stale' || status.kind === 'failed') return { written, missed: records.slice(index) };
+      if (status.kind === 'stale' || status.kind === 'failed' || status.kind === 'needs-permission') return { written, missed: records.slice(index) };
       written++;
     }
     return { written, missed: [] };
@@ -855,7 +883,7 @@ export class Ablage {
   async writeFile(kind: string, id: string, blob: Blob): Promise<AblageStatus> {
     filed(id);
     if (!this.#holdsFiles(kind)) throw new Error(`no files declared for kind: ${kind}`);
-    if (this.#status.kind === 'stale') return this.#status;
+    if (this.#barred) return this.#status;
     const dir = await this.#dir(kind, true);
     if (!dir) return this.#unopened();
     try {
