@@ -562,21 +562,41 @@ export class Ablage {
 
   /** Replace one record. It carries its own id and stamp; neither is minted here. */
   async write(kind: string, record: Stored): Promise<AblageStatus> {
+    return (await this.#write(kind, record)) ?? this.#status;
+  }
+
+  /* `write`, and with `over` the stamp the caller last saw on this record's
+     file - `null` for no file. `null` back is the refusal: the file holds
+     something else by the time the write would commit, so nothing was
+     written. See `writeAll`. */
+  async #write(kind: string, record: Stored, over?: number | null): Promise<AblageStatus | null> {
     if (!record?.id) throw new Error('a record needs an id');
     filed(record.id);
     if (this.#barred) return this.#status;
     const dir = await this.#dir(kind, true);
     if (!dir) return this.#unopened();
+    const still = over === undefined ? undefined
+      : async (file: FileSystemFileHandle) => this.#stampOf(await (await file.getFile()).text()) === over;
     try {
       /* `v` last, so it reads at the foot of the file rather than above the
          record's own fields — this is a file a person opens when something has
          gone wrong, and the shape number is not what they came for. */
-      await put(dir, `${record.id}.json`, JSON.stringify({ ...record, v: this.#version }, null, 2));
+      const landed = await put(dir, `${record.id}.json`,
+        JSON.stringify({ ...record, v: this.#version }, null, 2), still);
+      if (!landed) return null;
       this.#seen.set(`${kind}/${record.id}`, Number(record.updatedAt) || 0);
       return this.#ok();
     } catch (error) {
       return this.#gone((error as Error)?.message ?? 'the write failed');
     }
+  }
+
+  /* A file's stamp as `list` reads it, and `null` where `list` would leave the
+     file out - an empty one is what `getFileHandle(..., {create: true})` makes
+     of a record that was not there, and one that does not parse is not listed. */
+  #stampOf(text: string): number | null {
+    const record = text ? this.#parse(text) : null;
+    return record ? Number(record.updatedAt) || 0 : null;
   }
 
   async remove(kind: string, id: string): Promise<AblageStatus> {
@@ -856,15 +876,29 @@ export class Ablage {
    * finishes quickly, silently, and with a folder holding a fraction of them. That
    * is not hypothetical — it is how a household lost its calendar. Stopping is the
    * point: what follows a failure would fail too, and reporting what did not land
-   * is the only thing that lets a caller refuse to treat the folder as complete. */
-  async writeAll(kind: string, records: Stored[]): Promise<Written> {
+   * is the only thing that lets a caller refuse to treat the folder as complete.
+   *
+   * **`over` makes each write conditional on the folder not having moved on.** It
+   * is the stamps the caller last saw - a `list` taken before deciding what to
+   * write - and a record absent from it is one the caller saw no file for. Each
+   * file is read again after its bytes are in the swap file and before they are
+   * committed; one that holds another stamp by then was written by somebody
+   * else, and replacing it would put the caller's older decision over their
+   * newer work. That record is aborted, handed back in `moved`, and the batch
+   * goes on: the folder answered, so the next record is a question of its own.
+   * Without `over` every write replaces what is there, as before. */
+  async writeAll(kind: string, records: Stored[], options: { over?: ReadonlyMap<string, number> } = {}): Promise<Written> {
     let written = 0;
+    const moved: Stored[] = [];
     for (let index = 0; index < records.length; index++) {
-      const status = await this.write(kind, records[index]);
-      if (status.kind === 'stale' || status.kind === 'failed' || status.kind === 'needs-permission') return { written, missed: records.slice(index) };
+      const record = records[index];
+      const status = await this.#write(kind, record,
+        options.over ? options.over.get(record.id) ?? null : undefined);
+      if (!status) { moved.push(record); continue; }
+      if (status.kind === 'stale' || status.kind === 'failed' || status.kind === 'needs-permission') return { written, missed: records.slice(index), moved };
       written++;
     }
-    return { written, missed: [] };
+    return { written, missed: [], moved };
   }
 
   /* A file that belongs to a record — a picture, a recording — kept beside it

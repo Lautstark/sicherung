@@ -216,6 +216,9 @@ export interface Written {
   written: number;
   /** The records from the first failure onward, none of which were written. */
   missed: Stored[];
+  /** Records refused because their file no longer held the stamp `over` named;
+   *  none of them were written. Always empty without `over`. */
+  moved: Stored[];
 }
 
 /* The two fields this package learns. `Sicherung` knows nothing at all about what
