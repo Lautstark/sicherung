@@ -27,6 +27,54 @@ const B = '22222222-2222-4222-8222-222222222222';
 
 beforeEach(() => { folders.clear(); });
 
+/* What Chrome does to a folder whose permission it withdrew: every read is
+   refused with `NotAllowedError` until somebody presses. */
+function refusing(tree: FakeTree): FakeTree {
+  const open = tree.getDirectoryHandle.bind(tree);
+  tree.getDirectoryHandle = async (name: string, options?: { create?: boolean }) => {
+    if ((await tree.queryPermission()) !== 'granted') {
+      throw new DOMException('The request is not allowed', 'NotAllowedError');
+    }
+    return open(name, options);
+  };
+  return tree;
+}
+
+describe('a folder waiting for permission', () => {
+  it('stays needs-permission when a product reads it before the press', async () => {
+    const tree = refusing(new FakeTree());
+    await make(tree).choose();
+    tree.decay();
+    const store = make(tree);
+    expect(await store.restore()).toEqual({ kind: 'needs-permission', folder: 'Haushalt' });
+    expect(await store.adopted()).toBe(false);
+    expect(await store.list('termine')).toEqual([]);
+    expect(store.status).toEqual({ kind: 'needs-permission', folder: 'Haushalt' });
+  });
+
+  it('takes no write before the press, and the press puts it back', async () => {
+    const tree = refusing(new FakeTree());
+    await make(tree).choose();
+    tree.decay();
+    const store = make(tree);
+    await store.restore();
+    const writes = tree.writes;
+    expect((await store.write('termine', record(A))).kind).toBe('needs-permission');
+    expect(tree.writes).toBe(writes);
+    expect(await store.confirm()).toEqual({ kind: 'idle', folder: 'Haushalt' });
+    expect((await store.write('termine', record(A))).kind).toBe('idle');
+  });
+
+  it('is said as needs-permission when the permission goes during a visit', async () => {
+    const tree = refusing(new FakeTree());
+    const store = make(tree);
+    await store.choose();
+    tree.decay();
+    await store.list('termine');
+    await vi.waitFor(() => expect(store.status).toEqual({ kind: 'needs-permission', folder: 'Haushalt' }));
+  });
+});
+
 describe('opening', () => {
   it('is off before a folder is chosen, and idle after', async () => {
     const store = make(new FakeTree());
