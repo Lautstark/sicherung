@@ -343,6 +343,31 @@ is in the `⋯` in the box's corner. Nothing the old column offered is gone.
 Its classes (`.where .dot`, `.where > .menu-anchor`, `.menu__note`,
 `.where-why`) are drawn by `@lautstark/design` from v1.41.0.
 
+## A folder the browser let go of — `@lautstark/sicherung/svelte/FolderAccess`
+
+Chrome withdraws the permission on a stored folder between visits. The
+settings panels say so, but behind the gear; this says it on the main screen,
+with one button that asks again for **every** folder that needs it — the data
+folder and, through bildquelle's `metacomGate`, the METACOM folder — inside the
+one click. It draws nothing while every folder works.
+
+```svelte
+<script>
+  import FolderAccess from '@lautstark/sicherung/svelte/FolderAccess';
+  import { ablageGate } from '@lautstark/sicherung/folder-access';
+  import { metacomGate } from '@lautstark/bildquelle';
+  const gates = [ablageGate(ablage), metacomGate(metacom)];
+</script>
+
+<!-- `restored` gets the gates the browser said yes to: pull and redraw. -->
+<FolderAccess {gates} restored={(granted) => pullAndRedraw(granted)} {lang} />
+```
+
+A gate is four members (`holds`, `waiting()`, `ask()`, `subscribe()`), so any
+package can hand one over without depending on this one. `ask()` must start
+its browser request before its first slow await: `askAll` starts all of them
+before it waits on any, which is what lets one click carry them all.
+
 ## The same panels in Svelte — `@lautstark/sicherung/svelte/*`
 
 Since 1.17. The vanilla exports above stay until no consumer is left; these are
