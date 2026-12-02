@@ -74,6 +74,7 @@ import type { AblageStatus } from '../dist/ablage.js';
 import AblagePanel from '../svelte/AblagePanel.svelte';
 import BackupPanel from '../svelte/BackupPanel.svelte';
 import DatenPanel from '../svelte/DatenPanel.svelte';
+import FolderAccess from '../svelte/FolderAccess.svelte';
 import Rescue from '../svelte/Rescue.svelte';
 import { Rescuing, type RescueWords } from '../svelte/rescuing.svelte.js';
 
@@ -206,6 +207,18 @@ describe('every class name the panels emit is drawn by components.css', () => {
       store, adopt: async () => 'pushed', changed: () => {}, say: () => {},
     });
     expect(missingFrom(panel.node)).toEqual([]);
+  });
+
+  it.each([['permission'], ['unreachable']] as const)('svelte/FolderAccess, a folder waiting on %s', (why) => {
+    const gate = {
+      holds: 'data' as const,
+      waiting: () => ({ folder: 'Lautstark', why }),
+      ask: async () => false,
+      subscribe: () => () => {},
+    };
+    const node = render(FolderAccess, { gates: [gate] });
+    expect(node.querySelector('.access')).not.toBe(null);
+    expect(missingFrom(node)).toEqual([]);
   });
 
   it.each(STATUSES.map((s) => [s.kind, s] as const))('svelte/BackupPanel, %s', (kind, status) => {

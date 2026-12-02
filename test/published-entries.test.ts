@@ -42,8 +42,10 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Ablage } from '../dist/ablage.js';
 import { Sicherung } from '../dist/index.js';
+import { ablageGate } from '../dist/folder-access.js';
 import AblagePanel from '../svelte/AblagePanel.svelte';
 import BackupPanel from '../svelte/BackupPanel.svelte';
+import FolderAccess from '../svelte/FolderAccess.svelte';
 
 /* From the working directory rather than from `import.meta.url`: this file
    runs under jsdom, where vite rewrites `import.meta.url` to an http URL and
@@ -111,5 +113,14 @@ describe('the published classes are what the panels take', () => {
     }));
     flushSync();
     expect(node.querySelector('.where-panel')).not.toBe(null);
+  });
+
+  it('FolderAccess takes a gate over an Ablage built from the package entry', () => {
+    const store = new Ablage({ app: 'published-entries', kinds: ['termine'] });
+    const node = target();
+    // No cast. A folder that works draws nothing, so the mount is the test.
+    live.push(mount(FolderAccess, { target: node, props: { gates: [ablageGate(store)] } }));
+    flushSync();
+    expect(node.textContent).toBe('');
   });
 });

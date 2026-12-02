@@ -46,6 +46,10 @@
       "types": "./dist/daten-panel.d.ts",
       "default": "./dist/daten-panel.js"
     },
+    "./folder-access": {
+      "types": "./dist/folder-access.d.ts",
+      "default": "./dist/folder-access.js"
+    },
     "./svelte/BackupPanel": {
       "svelte": "./svelte/BackupPanel.svelte",
       "default": "./svelte/BackupPanel.svelte"
@@ -57,6 +61,10 @@
     "./svelte/DatenPanel": {
       "svelte": "./svelte/DatenPanel.svelte",
       "default": "./svelte/DatenPanel.svelte"
+    },
+    "./svelte/FolderAccess": {
+      "svelte": "./svelte/FolderAccess.svelte",
+      "default": "./svelte/FolderAccess.svelte"
     },
     "./svelte/Rescue": {
       "svelte": "./svelte/Rescue.svelte",
@@ -98,7 +106,7 @@
     "svelte": "^5"
   },
   "devDependencies": {
-    "@lautstark/design": "github:Lautstark/design#v1.41.0",
+    "@lautstark/design": "github:Lautstark/design#v1.44.0",
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/git": "^11.0.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.0",
