@@ -1,3 +1,9 @@
+## [1.22.1](https://github.com/Lautstark/sicherung/compare/v1.22.0...v1.22.1) (2026-12-02)
+
+### Bug Fixes
+
+* **ablage:** a folder refused for want of permission says needs-permission, not stale ([d130ba0](https://github.com/Lautstark/sicherung/commit/d130ba07e812b3c61064cd29b8636eb0178aaf8c))
+
 ## [1.22.0](https://github.com/Lautstark/sicherung/compare/v1.21.0...v1.22.0) (2026-12-02)
 
 ### Features
