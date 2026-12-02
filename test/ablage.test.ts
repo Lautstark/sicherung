@@ -635,6 +635,73 @@ describe('a batch of writes', () => {
   });
 });
 
+/* What happened to a household on 2026-12-02: an editor's write opened its swap
+   file at 23:47 and did not close it until the tab was reloaded minutes later.
+   Another programme wrote the same record in between, and the close put the
+   23:47 copy over it. `meanwhile` is that other programme. */
+describe('a write the folder moved on from', () => {
+  const C = '33333333-3333-4333-8333-333333333333';
+  const kindOf = (tree: FakeTree) => tree.dirs.get('wochenwerk')!.dirs.get('termine') as FakeTree;
+  const stampIn = (tree: FakeTree, id: string) =>
+    JSON.parse(kindOf(tree).files.get(`${id}.json`)!).updatedAt as number;
+
+  it('is aborted, handed back, and leaves the newer file whole', async () => {
+    const tree = new FakeTree();
+    const store = make(tree);
+    await store.choose();
+    await store.write('termine', record(A, 10));
+    const over = new Map((await store.list('termine')).map(one => [one.id, one.updatedAt]));
+    kindOf(tree).meanwhile = (name) => {
+      kindOf(tree).meanwhile = null;
+      kindOf(tree).files.set(name, JSON.stringify(record(A, 30, { from: 'elsewhere' })));
+    };
+    const done = await store.writeAll('termine', [record(A, 20)], { over });
+    expect(done).toEqual({ written: 0, missed: [], moved: [record(A, 20)] });
+    expect(stampIn(tree, A)).toBe(30);
+    expect(store.status.kind).toBe('idle');
+  });
+
+  it('refuses a record that appeared since the listing, and writes the rest', async () => {
+    const tree = new FakeTree();
+    const store = make(tree);
+    await store.choose();
+    await store.write('termine', record(A, 10));
+    const over = new Map((await store.list('termine')).map(one => [one.id, one.updatedAt]));
+    kindOf(tree).meanwhile = (name) => {
+      if (name === `${B}.json`) kindOf(tree).files.set(name, JSON.stringify(record(B, 5)));
+    };
+    const done = await store.writeAll('termine', [record(B, 20), record(C, 20)], { over });
+    expect(done.written).toBe(1);
+    expect(done.moved.map(one => one.id)).toEqual([B]);
+    expect(stampIn(tree, B)).toBe(5);
+    expect(stampIn(tree, C)).toBe(20);
+  });
+
+  it('writes where the file still holds what the caller saw', async () => {
+    const tree = new FakeTree();
+    const store = make(tree);
+    await store.choose();
+    await store.write('termine', record(A, 10));
+    const over = new Map((await store.list('termine')).map(one => [one.id, one.updatedAt]));
+    const done = await store.writeAll('termine', [record(A, 20), record(B, 20)], { over });
+    expect(done).toEqual({ written: 2, missed: [], moved: [] });
+    expect(stampIn(tree, A)).toBe(20);
+  });
+
+  it('still replaces whatever is there when no stamps are given', async () => {
+    const tree = new FakeTree();
+    const store = make(tree);
+    await store.choose();
+    await store.write('termine', record(A, 10));
+    kindOf(tree).meanwhile = (name) => {
+      kindOf(tree).meanwhile = null;
+      kindOf(tree).files.set(name, JSON.stringify(record(A, 30)));
+    };
+    expect((await store.writeAll('termine', [record(A, 20)])).moved).toEqual([]);
+    expect(stampIn(tree, A)).toBe(20);
+  });
+});
+
 /* Somebody who has not made a folder yet cannot pick one, because a picker only
    offers what exists. They pick where it should live instead. */
 describe('making the folder they did not make', () => {

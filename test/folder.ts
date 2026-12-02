@@ -126,6 +126,10 @@ export class FakeTree {
   /** The type a file was written with, which is what its ending came from. */
   readonly types = new Map<string, string>();
   failWrites: string | null = null;
+  /** Run while a write's swap file is open - after its bytes, before its close -
+   *  which is where another programme's write lands when a tab stops running
+   *  between the two. Handed the file's name. */
+  meanwhile: ((name: string) => void) | null = null;
   /** Counts attempts, so a test can prove a batch stopped rather than ran on. */
   writes = 0;
   /** Counts listings, which on a share are the expensive thing. */
@@ -167,13 +171,16 @@ export class FakeTree {
       }),
       createWritable: async () => {
         this.writes++;
-        return new FakeWritable(async (written: unknown) => {
+        const writable = new FakeWritable(async (written: unknown) => {
           /* A Blob arrives here where a record would arrive as a string. */
           if (typeof written === 'string') { this.files.set(name, written); return; }
           const blob = written as Blob;
           this.types.set(name, blob.type);
           this.files.set(name, await blob.text());
         }, this.failWrites ?? undefined);
+        const write = writable.write.bind(writable);
+        writable.write = async (data: unknown) => { await write(data); this.meanwhile?.(name); };
+        return writable;
       },
     };
   }
