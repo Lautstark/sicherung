@@ -1,3 +1,9 @@
+## [1.24.0](https://github.com/Lautstark/sicherung/compare/v1.23.0...v1.24.0) (2026-12-06)
+
+### Features
+
+* **ablage:** a journal says what changed, so a look reads one file ([23e7ddc](https://github.com/Lautstark/sicherung/commit/23e7ddced6381d4a45a3fd77c177fc71e58fd4ab))
+
 ## [1.23.0](https://github.com/Lautstark/sicherung/compare/v1.22.1...v1.23.0) (2026-12-02)
 
 ### Features
