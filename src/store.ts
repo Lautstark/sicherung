@@ -21,10 +21,12 @@ interface SicherungDB extends DBSchema {
   /** Keyed by app name. */
   folders: { key: string; value: FileSystemDirectoryHandle };
   marks: { key: string; value: Mark };
+  /** Keyed by app name: which writer this browser is in that app's journal. */
+  writers: { key: string; value: string };
 }
 
 const DB_NAME = 'lautstark-sicherung';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let handle: Promise<IDBPDatabase<SicherungDB>> | null = null;
 
@@ -33,6 +35,7 @@ function db(): Promise<IDBPDatabase<SicherungDB>> {
     upgrade(database) {
       if (!database.objectStoreNames.contains('folders')) database.createObjectStore('folders');
       if (!database.objectStoreNames.contains('marks')) database.createObjectStore('marks');
+      if (!database.objectStoreNames.contains('writers')) database.createObjectStore('writers');
     },
   });
   return handle;
@@ -70,6 +73,26 @@ export async function readMark(app: string): Promise<Mark> {
 
 export async function writeMark(app: string, mark: Mark): Promise<void> {
   await (await db()).put('marks', mark, app);
+}
+
+/**
+ * Which writer this browser is, for one app's journal (adr/0002). Minted the
+ * first time and kept, beside the handle and for the same reason: a product's
+ * reset must not make it a stranger to its own journal. Where IndexedDB will
+ * not open, a writer for this tab only — a journal of one visit is still a
+ * journal, it just stops being added to.
+ */
+export async function writerId(app: string): Promise<string> {
+  try {
+    const database = await db();
+    const known = await database.get('writers', app);
+    if (known) return known;
+    const minted = crypto.randomUUID();
+    await database.put('writers', minted, app);
+    return minted;
+  } catch {
+    return crypto.randomUUID();
+  }
 }
 
 /** Test seam. The single connection is module state and outlives a test file otherwise. */

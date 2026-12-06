@@ -196,6 +196,13 @@ export interface AblageOptions {
    * ignore, which is most of them.
    */
   version?: number;
+  /**
+   * Keep a journal of what this browser writes, so that `look()` can tell
+   * another browser what changed without it reading every record. See
+   * adr/0002. Absent means no journal and `look()` is not available; `poll()`
+   * works either way.
+   */
+  journal?: boolean;
   now?: () => number;
 }
 
@@ -241,6 +248,18 @@ export interface Change {
   kind: string;
   id: string;
   what: 'appeared' | 'changed' | 'went';
+}
+/** How far a product has read each writer's journal: the last `seq` seen, by writer. */
+export type Cursor = Record<string, number>;
+/**
+ * What `look()` found. `full` means the journals cannot say what changed —
+ * there was no cursor, or a writer's journal no longer reaches back to it —
+ * and the product should read every record once, as it did before adr/0002.
+ */
+export interface Looked {
+  changes: Change[];
+  cursor: Cursor;
+  full: boolean;
 }
 export interface Conflict {
   kind: string;

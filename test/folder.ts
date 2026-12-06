@@ -136,6 +136,11 @@ export class FakeTree {
   lists = 0;
   /** Counts directory openings, which on a share are the other one. */
   opens = 0;
+  /** Counts file contents read, which a journal exists to spare. */
+  reads = 0;
+  /** When each file last changed, as a browser's `File.lastModified` says. */
+  readonly modified = new Map<string, number>();
+  static #clock = 0;
   #permission: PermissionState = 'granted';
   #granting: PermissionState = 'granted';
 
@@ -165,7 +170,8 @@ export class FakeTree {
     if (!this.files.has(name) && !options?.create) throw notFound(name);
     return {
       getFile: async () => ({
-        text: async () => this.files.get(name) ?? '',
+        text: async () => { this.reads++; return this.files.get(name) ?? ''; },
+        lastModified: this.modified.get(name) ?? 0,
         type: this.types.get(name) ?? '',
         size: (this.files.get(name) ?? '').length,
       }),
@@ -173,6 +179,7 @@ export class FakeTree {
         this.writes++;
         const writable = new FakeWritable(async (written: unknown) => {
           /* A Blob arrives here where a record would arrive as a string. */
+          this.modified.set(name, ++FakeTree.#clock);
           if (typeof written === 'string') { this.files.set(name, written); return; }
           const blob = written as Blob;
           this.types.set(name, blob.type);

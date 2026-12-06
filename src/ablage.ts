@@ -14,11 +14,11 @@
  * right for a handle and would be catastrophic for a copy of somebody's calendar.
  */
 
-import { readFolder, writeFolder, forgetFolder } from './store.js';
+import { readFolder, writeFolder, forgetFolder, writerId } from './store.js';
 import { put } from './put.js';
-import type { AblageOptions, AblageStatus, Adoption, Conflict, Change, Listed, Stored, Written } from './types.js';
+import type { AblageOptions, AblageStatus, Adoption, Conflict, Change, Cursor, Listed, Looked, Stored, Written } from './types.js';
 
-export type { AblageOptions, AblageStatus, Adoption, Conflict, Change, Listed, Stored, Written };
+export type { AblageOptions, AblageStatus, Adoption, Conflict, Change, Cursor, Listed, Looked, Stored, Written };
 
 /** A directory handle whose `keys()` may be missing. TypeScript 6's lib.dom
  *  declares it; a browser without it still exists, and an older lib does not
@@ -64,6 +64,16 @@ const endingFor = (type: string) => ENDINGS[type.toLowerCase().split(';')[0].tri
 /* The mark that says this folder is a store. A plain name rather than a dotted
    one: sync clients treat dotfiles inconsistently, and this file has to travel. */
 const MARK = 'adopted.json';
+
+/* Where each writer keeps its journal, beside the kinds and never one of them
+   (adr/0002). An underscore so that it sorts apart from the kinds in a file
+   manager, and is not a name any product would give a kind. */
+const JOURNAL = '_journal';
+/* How many changes a journal remembers. A reader further behind than that reads
+   everything once, which is what every reader did before there were journals. */
+const KEEP = 500;
+type Entry = { seq: number; kind: string; id: string; updatedAt?: number; gone?: true };
+type Journal = { writer: string; seq: number; since: number; entries: Entry[] };
 
 /* Telling the other Lautstark programmes which folder this one uses.
  *
@@ -155,6 +165,14 @@ export class Ablage {
    */
   #opened = new Map<string, Promise<Dir>>();
   #timer: ReturnType<typeof setInterval> | null = null;
+
+  /* The journal (adr/0002): which writer this browser is, the queue its own
+     appends wait in, and when each writer's journal last changed as far as this
+     tab has seen — so a look reads only the journals that moved. */
+  #writer: Promise<string> | null = null;
+  #own: Journal | null = null;
+  #noting: Promise<unknown> = Promise.resolve();
+  #modified = new Map<string, number>();
 
   #version: number;
   /** The highest `v` read out of the folder so far. Absent means 1. */
@@ -569,7 +587,7 @@ export class Ablage {
      file - `null` for no file. `null` back is the refusal: the file holds
      something else by the time the write would commit, so nothing was
      written. See `writeAll`. */
-  async #write(kind: string, record: Stored, over?: number | null): Promise<AblageStatus | null> {
+  async #write(kind: string, record: Stored, over?: number | null, note = true): Promise<AblageStatus | null> {
     if (!record?.id) throw new Error('a record needs an id');
     filed(record.id);
     if (this.#barred) return this.#status;
@@ -585,6 +603,11 @@ export class Ablage {
         JSON.stringify({ ...record, v: this.#version }, null, 2), still);
       if (!landed) return null;
       this.#seen.set(`${kind}/${record.id}`, Number(record.updatedAt) || 0);
+      /* Landed means the journal has it too: a record no journal mentions is
+         one no other browser hears of until its next full read. */
+      if (note && !(await this.#note([{ kind, id: record.id, updatedAt: Number(record.updatedAt) || 0 }]))) {
+        return this.#gone('the journal could not be written');
+      }
       return this.#ok();
     } catch (error) {
       return this.#gone((error as Error)?.message ?? 'the write failed');
@@ -622,6 +645,7 @@ export class Ablage {
       const file = this.#holdsFiles(kind) ? await this.#fileFor(dir, id) : null;
       if (file) await dir.removeEntry(file).catch(() => undefined);
       this.#seen.delete(`${kind}/${id}`);
+      if (!(await this.#note([{ kind, id, gone: true }]))) return this.#gone('the journal could not be written');
       return this.#ok();
     } catch (error) {
       return this.#gone((error as Error)?.message ?? 'the delete failed');
@@ -890,15 +914,25 @@ export class Ablage {
   async writeAll(kind: string, records: Stored[], options: { over?: ReadonlyMap<string, number> } = {}): Promise<Written> {
     let written = 0;
     const moved: Stored[] = [];
+    const landed: Stored[] = [];
+    /* The journal once for the whole batch rather than once per record: a
+       batch is a hundred records, and on a share each append is a round trip.
+       Written for what did land even where the batch stopped, so what is in
+       the folder is in the journal. */
+    const noted = async (missed: Stored[]): Promise<Written> => {
+      const ok = await this.#note(landed.map(record => ({ kind, id: record.id, updatedAt: Number(record.updatedAt) || 0 })));
+      return ok ? { written, missed, moved } : { written: 0, missed: [...landed, ...missed], moved };
+    };
     for (let index = 0; index < records.length; index++) {
       const record = records[index];
       const status = await this.#write(kind, record,
-        options.over ? options.over.get(record.id) ?? null : undefined);
+        options.over ? options.over.get(record.id) ?? null : undefined, false);
       if (!status) { moved.push(record); continue; }
-      if (status.kind === 'stale' || status.kind === 'failed' || status.kind === 'needs-permission') return { written, missed: records.slice(index), moved };
+      if (status.kind === 'stale' || status.kind === 'failed' || status.kind === 'needs-permission') return noted(records.slice(index));
       written++;
+      landed.push(record);
     }
-    return { written, missed: [], moved };
+    return noted([]);
   }
 
   /* A file that belongs to a record — a picture, a recording — kept beside it
@@ -953,6 +987,119 @@ export class Ablage {
       if (dot > 0 && !name.endsWith('.json')) found.add(name.slice(0, dot));
     }
     return [...found].sort();
+  }
+
+  /* ------------------------------------------------------------- journal --- */
+
+  /* Add to this writer's journal. Read, appended to and written back whole, in a
+     queue so two writes from this tab cannot drop each other's entries. Two tabs
+     of one browser are one writer and can, inside the same moment; what that
+     loses, the reader's full read brings back. True where there is no journal
+     to keep — nothing is owed to one that was never asked for. */
+  async #note(entries: Omit<Entry, 'seq'>[]): Promise<boolean> {
+    if (!this.#options.journal || !entries.length) return true;
+    const run = this.#noting.then(async () => {
+      const dir = await this.#journals(true);
+      if (!dir) return false;
+      const writer = await this.#me();
+      const name = `${writer}.json`;
+      /* Read once and then kept: this tab is the only one writing it, and on a
+         share every read is a round trip. */
+      const journal: Journal = this.#own
+        ?? this.#readJournal(await this.#text(dir, name))
+        ?? { writer, seq: 0, since: 1, entries: [] };
+      for (const entry of entries) journal.entries.push({ ...entry, seq: ++journal.seq });
+      journal.entries = journal.entries.slice(-KEEP);
+      journal.since = journal.entries[0]?.seq ?? journal.seq + 1;
+      try {
+        await put(dir, name, JSON.stringify(journal));
+        this.#own = journal;
+        return true;
+      } catch {
+        this.#own = null;
+        return false;
+      }
+    });
+    this.#noting = run.catch(() => undefined);
+    return run.catch(() => false);
+  }
+
+  #me(): Promise<string> {
+    return (this.#writer ??= writerId(this.#options.app));
+  }
+
+  /* The journals' folder: `null` if it is not there yet, a throw if it could not
+     be reached — told apart the way `#open` tells them apart for a kind. */
+  async #journals(create = false): Promise<Dir | null> {
+    const root = this.#folder;
+    if (!root) return null;
+    try {
+      const app = (await root.getDirectoryHandle(this.#options.app, { create })) as Dir;
+      return (await app.getDirectoryHandle(JOURNAL, { create })) as Dir;
+    } catch (error) {
+      if (!missing(error)) throw error;
+      return null;
+    }
+  }
+
+  #readJournal(text: string | null): Journal | null {
+    if (!text) return null;
+    try {
+      const value = JSON.parse(text) as Journal;
+      return value && Array.isArray(value.entries) && typeof value.seq === 'number' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * What changed since `cursor`, from the journals alone. adr/0002.
+   *
+   * Lists the journals, asks each when it last changed, and reads only those
+   * that moved since this tab last looked. This browser's own entries are
+   * skipped — it knows what it wrote. Answers `full` where the journals cannot
+   * say: no cursor yet, or a writer whose journal no longer reaches back to
+   * where the cursor stands. The cursor handed back is to be kept with the
+   * product's mirror and passed in next time, and kept only once the product
+   * has applied the changes.
+   */
+  async look(cursor: Cursor | null): Promise<Looked> {
+    if (!this.#options.journal) throw new Error('look() needs { journal: true }');
+    const me = await this.#me();
+    const next: Cursor = { ...cursor };
+    const changes = new Map<string, Change>();
+    let full = !cursor;
+    let dir: Dir | null;
+    try {
+      dir = await this.#journals();
+    } catch (error) {
+      this.#gone(why(error, 'the folder could not be read'));
+      return { changes: [], cursor: cursor ?? {}, full: false };
+    }
+    if (!dir) return { changes: [], cursor: next, full };
+    try {
+      for (const name of await this.#names(dir)) {
+        const writer = name.slice(0, -'.json'.length);
+        const file = await (await dir.getFileHandle(name)).getFile();
+        const modified = Number((file as { lastModified?: number }).lastModified) || 0;
+        if (cursor && writer in next && modified && this.#modified.get(writer) === modified) continue;
+        const journal = this.#readJournal(await file.text());
+        if (!journal) continue;
+        this.#modified.set(writer, modified);
+        const seen = next[writer] ?? 0;
+        next[writer] = journal.seq;
+        if (writer === me || !cursor) continue;
+        if (seen + 1 < journal.since) { full = true; continue; }
+        for (const entry of journal.entries) {
+          if (entry.seq <= seen) continue;
+          changes.set(`${entry.kind}/${entry.id}`, { kind: entry.kind, id: entry.id, what: entry.gone ? 'went' : 'changed' });
+        }
+      }
+    } catch (error) {
+      this.#gone(why(error, 'the folder could not be read'));
+      return { changes: [], cursor: cursor ?? {}, full: false };
+    }
+    return { changes: full ? [] : [...changes.values()], cursor: next, full };
   }
 
   /** What changed since the last look. The product drives the rhythm. */
